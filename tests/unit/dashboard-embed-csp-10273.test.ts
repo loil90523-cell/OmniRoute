@@ -322,3 +322,41 @@ test("#10273 buildSecurityHeaderRules produces complementary sources with no gap
     );
   }
 });
+
+test("#10273 frameAncestors override relaxes only the page surface", () => {
+  const securityHeaders = [
+    { key: "Content-Security-Policy", value: "frame-ancestors 'none'; default-src 'self'" },
+    { key: "X-Frame-Options", value: "DENY" },
+  ];
+  const rules = buildSecurityHeaderRules({
+    mode: "custom",
+    securityHeaders,
+    prefixes: ["api", "v1"],
+    frameAncestors: "'self' https://*.example.dev",
+  });
+
+  const pageRule = rules.find(
+    (rule) => getPathMatch(rule.source, { removeUnnamedParams: true })("/dashboard") !== false
+  );
+  const apiRule = rules.find(
+    (rule) => getPathMatch(rule.source, { removeUnnamedParams: true })("/api/health") !== false
+  );
+
+  assert.ok(pageRule, "a page rule must match /dashboard");
+  assert.ok(apiRule, "an API rule must match /api/health");
+  assert.equal(
+    pageRule.headers.find((header) => header.key === "Content-Security-Policy")?.value,
+    "frame-ancestors 'self' https://*.example.dev; default-src 'self'"
+  );
+  assert.equal(
+    pageRule.headers.some((header) => header.key === "X-Frame-Options"),
+    false,
+    "X-Frame-Options would veto the relaxed frame-ancestors"
+  );
+  assert.equal(
+    apiRule.headers.find((header) => header.key === "Content-Security-Policy")?.value,
+    "frame-ancestors 'none'; default-src 'self'",
+    "the API surface keeps the strict policy"
+  );
+  assert.equal(apiRule.headers.find((header) => header.key === "X-Frame-Options")?.value, "DENY");
+});

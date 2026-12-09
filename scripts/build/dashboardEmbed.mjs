@@ -102,10 +102,12 @@ export function complementarySources(prefixes) {
  * @param {"vscode"} mode
  */
 export function relaxFrameAncestors(contentSecurityPolicy, mode) {
-  return contentSecurityPolicy.replace(
-    STRICT_FRAME_ANCESTORS,
-    `frame-ancestors ${EMBED_FRAME_ANCESTORS[mode]}`
-  );
+  return relaxFrameAncestorsTo(contentSecurityPolicy, EMBED_FRAME_ANCESTORS[mode]);
+}
+
+/** Replace the strict `frame-ancestors` token with an explicit ancestor list. */
+function relaxFrameAncestorsTo(contentSecurityPolicy, ancestors) {
+  return contentSecurityPolicy.replace(STRICT_FRAME_ANCESTORS, `frame-ancestors ${ancestors}`);
 }
 
 /**
@@ -115,23 +117,29 @@ export function relaxFrameAncestors(contentSecurityPolicy, mode) {
  * default build is unchanged. With embedding on it returns two complementary rules: the API
  * surface keeps the strict headers, the page surface gets the relaxed CSP and no XFO.
  *
+ * `frameAncestors` overrides the ancestor list for the page surface (used by
+ * DASHBOARD_EMBED_FRAME_ANCESTORS for sandbox/preview hosts); it still needs `mode` to be
+ * truthy so the page/API split is applied.
+ *
  * @param {{
  *   mode: "vscode" | null,
  *   securityHeaders: { key: string, value: string }[],
  *   prefixes?: string[],
+ *   frameAncestors?: string,
  * }} options
  * @returns {{ source: string, headers: { key: string, value: string }[] }[]}
  */
-export function buildSecurityHeaderRules({ mode, securityHeaders, prefixes = [] }) {
+export function buildSecurityHeaderRules({ mode, securityHeaders, prefixes = [], frameAncestors }) {
   if (!mode) return [{ source: "/:path*", headers: securityHeaders }];
 
+  const ancestors = frameAncestors?.trim() || EMBED_FRAME_ANCESTORS[mode];
   const { nonPageSource, pageSource } = complementarySources(prefixes);
   const pageHeaders = securityHeaders
-    // X-Frame-Options cannot express `vscode-webview:` and would veto the relaxed CSP.
+    // X-Frame-Options cannot express custom schemes/hosts and would veto the relaxed CSP.
     .filter((header) => header.key !== "X-Frame-Options")
     .map((header) =>
       header.key === "Content-Security-Policy"
-        ? { key: header.key, value: relaxFrameAncestors(header.value, mode) }
+        ? { key: header.key, value: relaxFrameAncestorsTo(header.value, ancestors) }
         : header
     );
 

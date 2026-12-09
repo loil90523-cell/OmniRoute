@@ -86,6 +86,13 @@ const isMinimalBuild = process.env.OMNIROUTE_BUILD_PROFILE === "minimal";
 // time like every other knob in this file (OMNIROUTE_BASE_PATH, OMNIROUTE_BUILD_PROFILE, …),
 // so changing it requires a rebuild. See scripts/build/dashboardEmbed.mjs.
 const dashboardEmbedMode = resolveDashboardEmbedMode(process.env);
+// Sandbox / remote-preview hosts (Arena, Codespaces, …) frame the dashboard in an iframe and
+// would otherwise hit `frame-ancestors 'none'`. Opt in with an explicit ancestor list, e.g.
+// DASHBOARD_EMBED_FRAME_ANCESTORS="https://*.e2b.app". Only the HTML page surface is relaxed;
+// the API surface keeps `frame-ancestors 'none'` + X-Frame-Options. Off by default.
+const dashboardEmbedFrameAncestors = (process.env.DASHBOARD_EMBED_FRAME_ANCESTORS ?? "").trim();
+const effectiveDashboardEmbedMode =
+  dashboardEmbedMode ?? (dashboardEmbedFrameAncestors ? "custom" : null);
 // Quota-tracker embed. Empty unless QUOTA_WIDGET_EMBED_ORIGINS names explicit
 // http(s) origins. Read when this config loads, same as DASHBOARD_ALLOW_EMBED.
 const quotaWidgetEmbedOrigins = configuredQuotaWidgetEmbedOrigins(process.env);
@@ -383,7 +390,16 @@ const nextConfig = {
     "fumadocs-core",
     "@omniroute/ui-kit",
   ],
-  allowedDevOrigins: ["localhost", "127.0.0.1", "192.168.0.250"],
+  allowedDevOrigins: [
+    "localhost",
+    "127.0.0.1",
+    "192.168.0.250",
+    // Remote/containerized dev previews (e.g. Arena sandbox hosts).
+    "*.e2b.app",
+    ...(process.env.OMNIROUTE_ALLOWED_DEV_ORIGINS?.split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean) ?? []),
+  ],
   typescript: {
     // TODO: Re-enable after fixing all sub-component useTranslations scope issues
     ignoreBuildErrors: true,
@@ -541,9 +557,12 @@ const nextConfig = {
     // config object is fully built by the time Next calls headers()), so a future root-level API
     // alias is excluded automatically instead of silently becoming framable.
     const embedRules = buildSecurityHeaderRules({
-      mode: dashboardEmbedMode,
+      mode: effectiveDashboardEmbedMode,
       securityHeaders,
-      prefixes: dashboardEmbedMode ? nonPageRoutePrefixes(await nextConfig.rewrites()) : [],
+      prefixes: effectiveDashboardEmbedMode
+        ? nonPageRoutePrefixes(await nextConfig.rewrites())
+        : [],
+      frameAncestors: dashboardEmbedFrameAncestors || undefined,
     });
     // The quota widget path is the only extra framing exception. Dashboard and API
     // rules stay strict; this rewrites the catch-all so X-Frame-Options: DENY does
